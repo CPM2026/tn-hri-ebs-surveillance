@@ -1,5 +1,4 @@
 import math
-from datetime import datetime, timedelta, timezone
 import requests
 import pandas as pd
 import altair as alt
@@ -11,9 +10,6 @@ st.set_page_config(
     layout="wide",
 )
 
-IST = timezone(timedelta(hours=5, minutes=30))
-
-# Realistic Representative Subset + Full 38-District LGD Registry (Sampled for fast live demo)
 TN_DISTRICTS = [
     {"lgd": 568, "District": "Chennai", "Zone": "Coastal", "lat": 13.08, "lon": 80.27, "MPI": 0.015, "Outdoor_Labor_Pct": 18.2},
     {"lgd": 595, "District": "Vellore", "Zone": "Interior", "lat": 12.92, "lon": 79.13, "MPI": 0.068, "Outdoor_Labor_Pct": 44.5},
@@ -27,7 +23,6 @@ TN_DISTRICTS = [
     {"lgd": 594, "District": "Thoothukudi", "Zone": "Coastal", "lat": 8.76, "lon": 78.13, "MPI": 0.048, "Outdoor_Labor_Pct": 38.6},
 ]
 
-# Realistic Bilingual OSINT + Official IHIP Comparison Dataset (Peak Summer Benchmark Window)
 REALISTIC_EBS_SIGNALS = pd.DataFrame([
     {"Date": "2026-05-14", "District": "Vellore", "Lang": "Tamil", "Source": "Dina Thanthi", "Headline": "வேலூரில் வெயில் கொடுமை: கட்டிடத் தொழிலாளி மயங்கி விழுந்து உயிரிழப்பு", "Tier": "Mortality", "Lead_Time_Hrs": 48, "Verified": "Verified HRI"},
     {"Date": "2026-05-15", "District": "Cuddalore", "Lang": "Tamil", "Source": "Dinamalar", "Headline": "கடலூர் அருகே 100 நாள் வேலை திட்ட பெண் தொழிலாளி வெப்பத் தாக்கத்தால் பலி", "Tier": "Mortality", "Lead_Time_Hrs": 62, "Verified": "Verified HRI"},
@@ -65,11 +60,11 @@ def get_live_district_env() -> pd.DataFrame:
     lats = ",".join(df["lat"].astype(str))
     lons = ",".join(df["lon"].astype(str))
     try:
-        r = requests.get(
+        url = (
             f"https://open-meteo.com{lats}&longitude={lons}"
-            "&current=temperature_2m,relative_humidity_2m&timezone=Asia%2FKolkata",
-            timeout=8,
-        ).json()
+            "&current=temperature_2m,relative_humidity_2m&timezone=Asia%2FKolkata"
+        )
+        r = requests.get(url, timeout=8).json()
         if isinstance(r, dict):
             r = [r]
         df["Live_Temp_C"] = [round(x["current"]["temperature_2m"], 1) for x in r]
@@ -80,7 +75,6 @@ def get_live_district_env() -> pd.DataFrame:
     df["Wet_Bulb_C"] = [compute_wet_bulb(t, h) for t, h in zip(df["Live_Temp_C"], df["Live_RH_Pct"])]
     return df
 
-# --- HEADER ---
 st.title("🌡️ PhD Proof-of-Concept: Bilingual HRI Surveillance, Equity & Health Economics")
 st.caption("Demonstrating Objectives 1–4 across Tamil Nadu Districts (Live Weather API + Benchmark Summer Surveillance Validation)")
 
@@ -92,7 +86,6 @@ mode = st.radio(
 
 env_df = get_live_district_env()
 if "Peak Summer" in mode:
-    # Realistic May heatwave temperatures to demonstrate threshold triggers during winter/monsoon meetings
     env_df["Demo_Max_Temp_C"] = [38.4, 42.6, 42.4, 41.8, 39.2, 38.8, 41.5, 36.8, 41.2, 38.1]
     env_df["Demo_RH_Pct"] = [66, 38, 40, 41, 71, 74, 42, 48, 43, 69]
     env_df["Wet_Bulb_C"] = [compute_wet_bulb(t, h) for t, h in zip(env_df["Demo_Max_Temp_C"], env_df["Demo_RH_Pct"])]
@@ -106,7 +99,6 @@ env_df["IMD_Heatwave_Alert"] = env_df["Demo_Max_Temp_C"] >= env_df["IMD_Threshol
 merged_df = env_df.merge(REALISTIC_IHIP_COMPARISON, on="District")
 merged_df["Silent_Gap_Flag"] = (merged_df["EBS_Media_Signals"] > 0) & (merged_df["IHIP_Official_Cases"] == 0)
 
-# --- TOP KPIS ---
 k1, k2, k3, k4, k5 = st.columns(5)
 k1.metric("IMD Heatwave Districts", f"{int(merged_df['IMD_Heatwave_Alert'].sum())} / {len(merged_df)}")
 k2.metric("Peak Wet-Bulb Temp", f"{merged_df['Wet_Bulb_C'].max():.1f} °C", merged_df.loc[merged_df['Wet_Bulb_C'].idxmax(), 'District'])
@@ -146,17 +138,19 @@ with tab3:
     st.info("Key Finding for Guide: High-MPI districts with >50% outdoor/MNREGA labor (Cuddalore, Ramanathapuram, Dharmapuri) show verified media HRI deaths/admissions but 0 official IHIP entries.")
     eq_cols = ["District", "Zone", "MPI", "Outdoor_Labor_Pct", "EBS_Media_Signals", "EBS_Media_Deaths", "IHIP_Official_Cases", "Silent_Gap_Flag"]
     st.dataframe(merged_df[eq_cols].sort_values(["Silent_Gap_Flag", "MPI"], ascending=[False, False]), use_container_width=True, hide_index=True)
-    with tab4:
+
+with tab4:
     st.subheader("Interactive Health Economics & Cost-Effectiveness Simulator (Objective 4)")
     c1, c2 = st.columns(2)
     with c1:
-    annual_ebs_cost = st.number_input("Annual EBS System + DSO Verification Cost (INR)", value=185000, step=10000)
-    averted_hosp = st.slider("Estimated Severe Heatstroke Hospitalizations Averted via 48h Early Warning", 10, 200, 65)
-with c2:
-    cost_per_hosp = st.number_input("Mean Cost per Severe HRI Hospitalization (INR - Public/OOPE)", value=12500, step=500)
-    total_savings = averted_hosp * cost_per_hosp
-    net_benefit = total_savings - annual_ebs_cost
-    bcr = round(total_savings / annual_ebs_cost, 2)
+        annual_ebs_cost = st.number_input("Annual EBS System + DSO Verification Cost (INR)", value=185000, step=10000)
+        averted_hosp = st.slider("Estimated Severe Heatstroke Hospitalizations Averted via 48h Early Warning", 10, 200, 65)
+    with c2:
+        cost_per_hosp = st.number_input("Mean Cost per Severe HRI Hospitalization (INR - Public/OOPE)", value=12500, step=500)
+        total_savings = averted_hosp * cost_per_hosp
+        net_benefit = total_savings - annual_ebs_cost
+        bcr = round(total_savings / annual_ebs_cost, 2)
+
     m1, m2, m3 = st.columns(3)
     m1.metric("Gross Healthcare Cost Averted", f"₹{total_savings:,.0f}")
     m2.metric("Net Economic Benefit (NPV)", f"₹{net_benefit:,.0f}", "Cost-Saving Dominant")
