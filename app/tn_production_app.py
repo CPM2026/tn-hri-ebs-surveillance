@@ -178,18 +178,38 @@ def compute_wet_bulb_c(temp_c: float, rh: float) -> float:
     return round(tw, 1)
 
 @st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False)
 def fetch_tn_weather_air(selected_district: str, start_d: date, end_d: date) -> pd.DataFrame:
     today_ist = datetime.now(IST).date()
     is_live_window = (end_d >= today_ist - timedelta(days=2))
 
-target_units = {}
-if selected_district == "All 38 Districts (Tamil Nadu)":
-    for dist_name, d_info in TN_38_DISTRICTS.items():
-        target_units[dist_name] = {
-            "lgd": d_info["lgd"], "zone": d_info["zone"],
-            "lat": d_info["lat"], "lon": d_info["lon"],
-            "District": dist_name, "Taluk": "Districtwide",
-        }
+    target_units = {}
+    if selected_district == "All 38 Districts (Tamil Nadu)":
+        for dist_name, d_info in TN_38_DISTRICTS.items():
+            target_units[dist_name] = {
+                "lgd": d_info["lgd"], "zone": d_info["zone"],
+                "lat": d_info["lat"], "lon": d_info["lon"],
+                "District": dist_name, "Taluk": "Districtwide",
+            }
+    else:
+        d_info = TN_38_DISTRICTS[selected_district]
+        taluk_dict = TN_TALUKS.get(selected_district)
+        if taluk_dict:
+            for t_name, t_info in taluk_dict.items():
+                target_units[t_name] = {
+                    "lgd": t_info["sub_lgd"], "zone": d_info["zone"],
+                    "lat": t_info["lat"], "lon": t_info["lon"],
+                    "District": selected_district, "Taluk": t_name,
+                }
+        else:
+            offsets = [("North Block", 0.08, 0.0), ("South Block", -0.08, 0.0), ("East Block", 0.0, 0.08), ("West Block / HQ", 0.0, -0.08)]
+            for idx_b, (b_lbl, dlat, dlon) in enumerate(offsets, start=1):
+                unit_lbl = f"{selected_district} - {b_lbl}"
+                target_units[unit_lbl] = {
+                    "lgd": d_info["lgd"] * 10 + idx_b, "zone": d_info["zone"],
+                    "lat": round(d_info["lat"] + dlat, 4), "lon": round(d_info["lon"] + dlon, 4),
+                    "District": selected_district, "Taluk": unit_lbl,
+                }
 
     unit_names = list(target_units.keys())
     lats = ",".join(str(target_units[u]["lat"]) for u in unit_names)
@@ -272,7 +292,7 @@ if selected_district == "All 38 Districts (Tamil Nadu)":
             "PM2_5": round(pm25, 1), "PM10": round(pm10, 1), "Ozone_ugm3": round(ozone, 1),
             "IMD_Heatwave": imd_hw, "Compound_Heat_AQ": compound_hz,
         })
-        return pd.DataFrame(rows)
+    return pd.DataFrame(rows)
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def fetch_tn_osint(selected_district: str, start_d: date, end_d: date) -> pd.DataFrame:
