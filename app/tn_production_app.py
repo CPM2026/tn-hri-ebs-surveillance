@@ -237,7 +237,6 @@ def fetch_tn_weather_air(selected_district: str, start_d: date, end_d: date) -> 
             )
             st.altair_chart(chart, use_container_width=True)
 
-
     unit_names = list(target_units.keys())
     lats = ",".join(str(target_units[u]["lat"]) for u in unit_names)
     lons = ",".join(str(target_units[u]["lon"]) for u in unit_names)
