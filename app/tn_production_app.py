@@ -517,7 +517,7 @@ with tab_map:
         if selected_district == "All 38 Districts (Tamil Nadu)" and os.path.exists(tn_geo_path):
             with open(tn_geo_path, "r", encoding="utf-8") as f:
                 tn_geojson = json.load(f)
-                            def fix_ring_winding(ring):
+            def fix_ring_winding(ring):
                 area = 0.0
                 for i in range(len(ring) - 1):
                     area += (ring[i + 1][0] - ring[i][0]) * (ring[i + 1][1] + ring[i][1])
