@@ -183,32 +183,60 @@ def fetch_tn_weather_air(selected_district: str, start_d: date, end_d: date) -> 
     is_live_window = (end_d >= today_ist - timedelta(days=2))
 
     target_units = {}
-    if selected_district == "All 38 Districts (Tamil Nadu)":
-        for dist_name, d_info in TN_38_DISTRICTS.items():
-            target_units[dist_name] = {
-                "lgd": d_info["lgd"], "zone": d_info["zone"],
-                "lat": d_info["lat"], "lon": d_info["lon"],
-                "District": dist_name, "Taluk": "Districtwide",
-            }
-    else:
-        d_info = TN_38_DISTRICTS[selected_district]
-        taluk_dict = TN_TALUKS.get(selected_district)
-        if taluk_dict:
-            for t_name, t_info in taluk_dict.items():
-                target_units[t_name] = {
-                    "lgd": t_info["sub_lgd"], "zone": d_info["zone"],
-                    "lat": t_info["lat"], "lon": t_info["lon"],
-                    "District": selected_district, "Taluk": t_name,
-                }
-        else:
-            offsets = [("North Block", 0.08, 0.0), ("South Block", -0.08, 0.0), ("East Block", 0.0, 0.08), ("West Block / HQ", 0.0, -0.08)]
-            for idx_b, (b_lbl, dlat, dlon) in enumerate(offsets, start=1):
-                unit_lbl = f"{selected_district} - {b_lbl}"
-                target_units[unit_lbl] = {
-                    "lgd": d_info["lgd"] * 10 + idx_b, "zone": d_info["zone"],
-                    "lat": round(d_info["lat"] + dlat, 4), "lon": round(d_info["lon"] + dlon, 4),
-                    "District": selected_district, "Taluk": unit_lbl,
-                }
+        if selected_district == "All 38 Districts (Tamil Nadu)" and os.path.exists(tn_geo_path):
+            with open(tn_geo_path, "r", encoding="utf-8") as f:
+                tn_geojson = json.load(f)
+
+            # Fix GeoJSON polygon winding order (enforce counter-clockwise exterior rings for Vega-Lite/Altair)
+            def fix_ring_winding(ring):
+                area = 0.0
+                for i in range(len(ring) - 1):
+                    area += (ring[i + 1][0] - ring[i][0]) * (ring[i + 1][1] + ring[i][1])
+                return list(reversed(ring)) if area > 0 else ring
+
+            for feat in tn_geojson.get("features", []):
+                geom = feat.get("geometry", {})
+                if geom.get("type") == "Polygon":
+                    geom["coordinates"] = [fix_ring_winding(r) for r in geom["coordinates"]]
+                elif geom.get("type") == "MultiPolygon":
+                    geom["coordinates"] = [[fix_ring_winding(r) for r in poly] for poly in geom["coordinates"]]
+
+            chart = (
+                alt.Chart(alt.Data(values=tn_geojson["features"]))
+                .mark_geoshape(stroke="#1f2937", strokeWidth=1.0)
+                .encode(
+                    color=alt.Color(
+                        "Risk_Level:N",
+                        scale=alt.Scale(
+                            domain=["Level 3: Critical", "Level 2: Alert", "Level 1: Watch", "Level 0: Normal"],
+                            range=["#dc2626", "#f97316", "#eab308", "#22c55e"],
+                        ),
+                        title="NPCCHH Risk Tier",
+                    ),
+                    tooltip=[
+                        alt.Tooltip("properties.district:N", title="District (38)"),
+                        alt.Tooltip("LGD_Code:Q", title="LGD Code"),
+                        alt.Tooltip("IMD_Zone:N", title="IMD Zone"),
+                        alt.Tooltip("Peak_Temp_C:Q", title="Peak Temp (°C)"),
+                        alt.Tooltip("Wet_Bulb_C:Q", title="Wet-Bulb (°C)"),
+                        alt.Tooltip("PM2_5:Q", title="PM2.5 (µg/m³)"),
+                        alt.Tooltip("Ozone_ugm3:Q", title="Ozone (µg/m³)"),
+                        alt.Tooltip("Total_Signals:Q", title="OSINT Signals"),
+                    ],
+                )
+                .transform_lookup(
+                    lookup="properties.district",
+                    from_=alt.LookupData(
+                        display_risk_df,
+                        key="Admin_Unit",
+                        fields=["LGD_Code", "IMD_Zone", "Risk_Level", "Peak_Temp_C", "Wet_Bulb_C", "PM2_5", "Ozone_ugm3", "Total_Signals"],
+                    ),
+                )
+                .project(type="mercator")
+                .properties(height=520)
+            )
+            st.altair_chart(chart, use_container_width=True)
+
 
     unit_names = list(target_units.keys())
     lats = ",".join(str(target_units[u]["lat"]) for u in unit_names)
