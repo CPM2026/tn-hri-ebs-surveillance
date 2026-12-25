@@ -536,55 +536,27 @@ with tab_map:
         if selected_district == "All 38 Districts (Tamil Nadu)" and os.path.exists(tn_geo_path):
             with open(tn_geo_path, "r", encoding="utf-8") as f:
                 tn_geojson = json.load(f)
-            def fix_ring_winding(ring):
-                area = 0.0
-                for i in range(len(ring) - 1):
-                    area += (ring[i + 1][0] - ring[i][0]) * (ring[i + 1][1] + ring[i][1])
-                return list(reversed(ring)) if area > 0 else ring
-
-            for feat in tn_geojson.get("features", []):
-                geom = feat.get("geometry", {})
-                if geom.get("type") == "Polygon":
-                    geom["coordinates"] = [fix_ring_winding(r) for r in geom["coordinates"]]
-                elif geom.get("type") == "MultiPolygon":
-                    geom["coordinates"] = [[fix_ring_winding(r) for r in poly] for poly in geom["coordinates"]]
             chart = (
                 alt.Chart(alt.Data(values=tn_geojson["features"]))
-                .mark_geoshape(stroke="#374151", strokeWidth=0.8)
+                .mark_geoshape(stroke="#1f2937", strokeWidth=0.8)
                 .encode(
                     color=alt.Color("Risk_Level:N", scale=alt.Scale(domain=["Level 3: Critical", "Level 2: Alert", "Level 1: Watch", "Level 0: Normal"], range=["#dc2626", "#f97316", "#eab308", "#22c55e"]), title="NPCCHH Risk Tier"),
                     tooltip=[
-                        alt.Tooltip("properties.district:N", title="District (38)"),
+                        alt.Tooltip("properties.district:N", title="District"),
                         alt.Tooltip("LGD_Code:Q", title="LGD Code"),
                         alt.Tooltip("IMD_Zone:N", title="IMD Zone"),
                         alt.Tooltip("Peak_Temp_C:Q", title="Peak Temp (°C)"),
                         alt.Tooltip("Wet_Bulb_C:Q", title="Wet-Bulb (°C)"),
                         alt.Tooltip("PM2_5:Q", title="PM2.5 (µg/m³)"),
-                        alt.Tooltip("Ozone_ugm3:Q", title="Ozone (µg/m³)"),
                         alt.Tooltip("Total_Signals:Q", title="OSINT Signals"),
                     ],
                 )
-                .transform_lookup(lookup="properties.district", from_=alt.LookupData(display_risk_df, key="Admin_Unit", fields=["LGD_Code", "IMD_Zone", "Risk_Level", "Peak_Temp_C", "Wet_Bulb_C", "PM2_5", "Ozone_ugm3", "Total_Signals"]))
-                .project(type="mercator").properties(height=520)
+                .transform_lookup(lookup="properties.district", from_=alt.LookupData(display_risk_df, key="Admin_Unit", fields=["LGD_Code", "IMD_Zone", "Risk_Level", "Peak_Temp_C", "Wet_Bulb_C", "PM2_5", "Total_Signals"]))
+                .project(type="identity", reflectY=True)
+                .properties(height=520)
             )
             st.altair_chart(chart, use_container_width=True)
-        else:
-            pts = (
-                alt.Chart(display_risk_df)
-                .mark_circle(stroke="#111827", strokeWidth=1.2, opacity=0.9)
-                .encode(
-                    longitude="lon:Q", latitude="lat:Q",
-                    size=alt.Size("Peak_Temp_C:Q", scale=alt.Scale(domain=list((25, 46)), range=list((140, 520))), title="Peak Temp (°C)"),
-                    color=alt.Color("Risk_Level:N", scale=alt.Scale(domain=["Level 3: Critical", "Level 2: Alert", "Level 1: Watch", "Level 0: Normal"], range=["#dc2626", "#f97316", "#eab308", "#22c55e"]), title="NPCCHH Risk Tier"),
-                    tooltip=["LGD_Code", "District", "Taluk", "IMD_Zone", "Peak_Temp_C", "Heat_Index_C", "Wet_Bulb_C", "PM2_5", "Ozone_ugm3", "Total_Signals"],
-                )
-            )
-            labels = (
-                alt.Chart(display_risk_df)
-                .mark_text(dy=-14, fontSize=11, fontWeight="bold", color="#f8fafc")
-                .encode(longitude="lon:Q", latitude="lat:Q", text="Admin_Unit:N")
-            )
-            st.altair_chart((pts + labels).properties(height=520).interactive(), use_container_width=True)
+
 
     with c_tbl:
         st.subheader("TN LGD Environmental & Risk Matrix")
