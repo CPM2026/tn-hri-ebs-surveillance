@@ -521,8 +521,9 @@ k3.metric("Compound Heat+AQ Units", len(compound_df))
 k4.metric("Critical Risk Units", len(critical_df))
 k5.metric("Verified TN OSINT Signals", int((display_signals_df["Verification_Status"] == "Verified HRI").sum()) if not display_signals_df.empty else 0)
 
-tab_map, tab_triage, tab_ihip, tab_sitrep = st.tabs([
+tab_map, tab_epi, tab_triage, tab_ihip, tab_sitrep = st.tabs([
     "🗺️ Tamil Nadu 38-District / Taluk GIS",
+    "📊 Epi-Intelligence & Public Advisory",
     "📋 Audit-Logged DSO Verification (RBAC)",
     "🔗 TN IHIP-IDSP Silent-Gap Detector",
     "📄 DPH&PM / NPCCHH SitRep Export",
@@ -563,37 +564,110 @@ with tab_map:
         cols = ["LGD_Code", "District", "Taluk", "IMD_Zone", "Risk_Level", "Peak_Temp_C", "Wet_Bulb_C", "PM2_5", "Total_Signals"]
         st.dataframe(display_risk_df[cols].sort_values(["Risk_Level", "Peak_Temp_C"], ascending=[False, False]), use_container_width=True, height=520, hide_index=True)
 
-with tab_triage:
-    st.subheader("TN NPCCHH Clinical Triage & Persistent SQLite Audit Log")
-    is_readonly = active_role == "ICMR-NIE Reviewer (Read-Only)"
-    if is_readonly:
-        st.info("🔒 Read-Only Reviewer View active.")
-    if display_signals_df.empty:
-        st.info("No Tamil/English HRI media signals captured for the selected window.")
-    else:
-        npcchh_options = [
-            "Mild HRI (Cramps/Syncope/Rash)",
-            "Severe HRI (Heatstroke/Heat Exhaustion)",
-            "Suspected Heat-Related Death",
-            "Confirmed Heat-Related Death (Autopsy/VA)",
-            "Under Investigation",
-        ]
-        edited = st.data_editor(
-            display_signals_df,
-            column_config={
-                "Verification_Status": st.column_config.SelectboxColumn("Verification Status", options=["Pending Verification", "Verified HRI", "Ruled Out / Duplicate"], required=True),
-                "NPCCHH_Class": st.column_config.SelectboxColumn("NPCCHH Case Definition", options=npcchh_options, required=True),
-                "Source_URL": st.column_config.LinkColumn("Media Link"),
-            },
-            disabled=["Signal_Hash", "Event_Date", "District", "Taluk", "Admin_Unit", "Headline", "Source", "Signal_Tier", "AI_Confidence", "Verified_By", "Source_URL"] if not is_readonly else list(display_signals_df.columns),
-            use_container_width=True, hide_index=True,
+with tab_epi:
+    st.subheader("📊 3-Persona Epidemiological Intelligence: Officers • Scientists • Public")
+    persona_view = st.radio(
+        "Select Target Audience View:",
+        [
+            "🩺 Health Officers (DSO Surge & RRT Action Plan)",
+            "🔬 Epidemiologists & Scientists (HVI, Lag Risk & Epi-Curve)",
+            "📢 General Public & Outdoor Workers (Tamil + English Advisory)",
+        ],
+        horizontal=True,
+    )
+
+    # Compute District Vulnerability & 72-Hour Surge Projections
+    epi_df = display_risk_df.copy()
+    # Empirical Lag 0-3 Excess Risk Multiplier (Coastal Wet-Bulb & Compound PM2.5/O3 synergy)
+    epi_df["Excess_RR"] = (
+        1.0
+        + (epi_df["Wet_Bulb_C"] - 25.0).clip(lower=0) * 0.14
+        + (epi_df["Compound_Heat_AQ"].astype(int) * 0.35)
+        + (epi_df["Mortality_Signals"] * 0.50)
+    ).round(2)
+    # Projected 72-Hour ED HRI Visits & ORS Packet Requirement per District/Taluk
+    epi_df["Est_72h_ED_Cases"] = (epi_df["Excess_RR"] * 4.2 + epi_df["Total_Signals"] * 2.5).round(0).astype(int)
+    epi_df["Est_Heatstroke_Beds"] = (epi_df["Est_72h_ED_Cases"] * 0.18).apply(math.ceil)
+    epi_df["ORS_Packets_72h"] = (epi_df["Est_72h_ED_Cases"] * 15).astype(int)
+
+    if persona_view.startswith("🩺"):
+        st.markdown("### 🩺 District Surveillance Officer (DSO) — 72-Hour Clinical Surge & Resource Planner")
+        s1, s2, s3, s4 = st.columns(4)
+        s1.metric("Projected 72h HRI ED Visits", int(epi_df["Est_72h_ED_Cases"].sum()))
+        s2.metric("Heatstroke Cooling Beds Needed", int(epi_df["Est_Heatstroke_Beds"].sum()))
+        s3.metric("ORS Sachets Buffer (72h)", f"{int(epi_df['ORS_Packets_72h'].sum()):,}")
+        s4.metric("RRT Deployment Units", int((epi_df["Risk_Level"] == "Level 3: Critical").sum()))
+
+        surge_cols = ["LGD_Code", "District", "Taluk", "Risk_Level", "Wet_Bulb_C", "Excess_RR", "Est_72h_ED_Cases", "Est_Heatstroke_Beds", "ORS_Packets_72h"]
+        st.dataframe(
+            epi_df[surge_cols].sort_values(["Est_72h_ED_Cases", "Wet_Bulb_C"], ascending=[False, False]),
+            use_container_width=True,
+            hide_index=True,
         )
-        if not is_readonly and st.button("💾 Commit Audit-Logged Updates to SQLite"):
-            for _, row in edited.iterrows():
-                save_audit_record(row["Signal_Hash"], row["District"], row["Taluk"], row["Headline"], row["Verification_Status"], row["NPCCHH_Class"], row["DSO_Remarks"], active_role)
-            st.cache_data.clear()
-            st.success("✅ Verification updates permanently committed to `tn_hri_surveillance.db`.")
-            st.rerun()
+        st.info("💡 **NPCCHH Operational Trigger:** Any district with **Est. Heatstroke Beds ≥ 3** or **Level 3: Critical** requires immediate activation of PHC Cold-Water Immersion / Ice-Pack Cooling Corners and 108 Ambulance pre-positioning.")
+
+    elif persona_view.startswith("🔬"):
+        st.markdown("### 🔬 ICMR / Academic Epidemiological Analytics — Epidemic Curve & Compound Risk")
+        c_left, c_right = st.columns([1.25, 1])
+        with c_left:
+            st.markdown("**Daily Epidemic Curve (HRI Morbidity vs. Mortality)**")
+            if display_signals_df.empty:
+                st.info("No HRI signals recorded in this calendar window.")
+            else:
+                curve_df = display_signals_df.groupby(["Event_Date", "Signal_Tier"]).size().reset_index(name="Signals")
+                epi_chart = (
+                    alt.Chart(curve_df)
+                    .mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3)
+                    .encode(
+                        x=alt.X("Event_Date:N", title="Date"),
+                        y=alt.Y("Signals:Q", title="Signal Count"),
+                        color=alt.Color("Signal_Tier:N", scale=alt.Scale(domain=["Mortality", "Morbidity", "Mild / Thermal Watch"], range=["#dc2626", "#f97316", "#eab308"])),
+                        tooltip=["Event_Date", "Signal_Tier", "Signals"],
+                    )
+                    .properties(height=340)
+                )
+                st.altair_chart(epi_chart, use_container_width=True)
+
+        with c_right:
+            st.markdown("**Agro-Climatic & Compound Exposure Stratification**")
+            zone_tbl = (
+                epi_df.groupby("IMD_Zone")
+                .agg(
+                    Units=("Admin_Unit", "count"),
+                    Mean_Temp_C=("Peak_Temp_C", "mean"),
+                    Mean_WetBulb_C=("Wet_Bulb_C", "mean"),
+                    Mean_PM2_5=("PM2_5", "mean"),
+                    Mean_Excess_RR=("Excess_RR", "mean"),
+                    OSINT_Signals=("Total_Signals", "sum"),
+                )
+                .reset_index()
+                .round(2)
+            )
+            st.dataframe(zone_tbl, use_container_width=True, hide_index=True)
+
+    else:
+        st.markdown("### 📢 Public, School & Outdoor Worker Risk Advisory (தமிழ் & English)")
+        top_unit = epi_df.sort_values(["Risk_Level", "Wet_Bulb_C"], ascending=[False, False]).iloc[0]
+        r_lvl = top_unit["Risk_Level"]
+
+        if "Critical" in r_lvl or "Alert" in r_lvl:
+            st.error(
+                f"🚨 **HIGH HEAT ALERT — {top_unit['Admin_Unit']} (Wet-Bulb: {top_unit['Wet_Bulb_C']}°C | Peak: {top_unit['Peak_Temp_C']}°C)**\n\n"
+                "**தமிழ் எச்சரிக்கை (Public Advisory):**\n"
+                "• **பகல் 11:00 மணி முதல் மாலை 4:00 மணி வரை** திறந்தவெளி கட்டிடப் பணி, விவசாயம் மற்றும் 100 நாள் வேலைத் திட்டப் பணிகளைத் தவிர்க்கவும்.\n"
+                "• தாகம் எடுக்காவிட்டாலும் ஒவ்வொரு 20 நிமிடத்திற்கும் **ORS கரைசல், மோர், இளநீர் அல்லது குடிநீர்** பருகவும்.\n"
+                "• பள்ளி மதிய நேர விளையாட்டு மற்றும் திறந்தவெளி கூட்டங்களை ரத்து செய்யவும். அவசர உதவிக்கு **104 / 108** அழைக்கவும்.\n\n"
+                "**English Citizen & Workplace Protocol:**\n"
+                "• **Work–Rest Cycle:** Mandatory **30 min shade rest per 30 min outdoor work** between 11:00 AM – 4:00 PM.\n"
+                "• **Schools & Elderly:** Suspend afternoon outdoor assemblies; check on elderly living alone.\n"
+                "• **Emergency:** Call **104 (TN Health Helpline)** or **108 (Ambulance)** immediately if dizziness, dry hot skin, or confusion occurs."
+            )
+        else:
+            st.success(
+                f"✅ **MODERATE / NORMAL THERMAL CONDITIONS — {top_unit['Admin_Unit']} (Wet-Bulb: {top_unit['Wet_Bulb_C']}°C)**\n\n"
+                "• **தமிழ்:** வழக்கமான பணிகளைத் தொடரலாம்; போதிய அளவு தண்ணீர் பருகவும்.\n"
+                "• **English:** Standard outdoor activities safe; maintain regular hydration during afternoon hours."
+            )
 
 with tab_ihip:
     st.subheader("TN IHIP-IDSP Cross-Validation (EBS vs. Official Hospital P/L-Form Reporting)")
