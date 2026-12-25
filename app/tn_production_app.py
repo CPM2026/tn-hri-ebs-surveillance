@@ -777,13 +777,16 @@ elif not compound_df.empty:
 else:
     st.success(f"✅ **No Critical HRI Clusters Detected** ({scope_label} | {start_date} to {end_date}).")
 
-k1, k2, k3, k4, k5 = st.columns(5)
+k1, k2, k3, k4, k5, k6 = st.columns(6)
 peak_row = display_risk_df.loc[display_risk_df["Wet_Bulb_C"].idxmax()] if not display_risk_df.empty else None
+peak_pm_row = display_risk_df.loc[display_risk_df["PM2_5"].idxmax()] if not display_risk_df.empty else None
+
 k1.metric("Peak Wet-Bulb Temp", f"{peak_row['Wet_Bulb_C']:.1f} °C" if peak_row is not None else "-", peak_row["Admin_Unit"] if peak_row is not None else "-")
-k2.metric("IMD Heatwave Units", f"{int(display_risk_df['IMD_Heatwave'].sum())} / {len(display_risk_df)}")
-k3.metric("Compound Heat+AQ Units", len(compound_df))
-k4.metric("Critical Risk Units", len(critical_df))
-k5.metric("Verified TN OSINT Signals", int((display_signals_df["Verification_Status"] == "Verified HRI").sum()) if not display_signals_df.empty else 0)
+k2.metric("Peak PM₂.₅ Level", f"{peak_pm_row['PM2_5']:.1f} µg/m³" if peak_pm_row is not None else "-", peak_pm_row["Admin_Unit"] if peak_pm_row is not None else "-")
+k3.metric("IMD Heatwave Units", f"{int(display_risk_df['IMD_Heatwave'].sum())} / {len(display_risk_df)}")
+k4.metric("Compound Heat+AQ Units", len(compound_df))
+k5.metric("Critical Risk Units", len(critical_df))
+k6.metric("Verified TN OSINT Signals", int((display_signals_df["Verification_Status"] == "Verified HRI").sum()) if not display_signals_df.empty else 0)
 
 tab_map, tab_epi, tab_triage, tab_ihip, tab_sitrep = st.tabs([
     "🗺️ Tamil Nadu 38-District / Taluk GIS",
@@ -796,36 +799,80 @@ tab_map, tab_epi, tab_triage, tab_ihip, tab_sitrep = st.tabs([
 with tab_map:
     c_map, c_tbl = st.columns([1.25, 1])
     with c_map:
-        st.subheader(f"Spatial Risk View: {scope_label}")
-        tn_geo_path = "data/tamilnadu_38_districts.geojson"
-        if selected_district == "All 38 Districts (Tamil Nadu)" and os.path.exists(tn_geo_path):
-            with open(tn_geo_path, "r", encoding="utf-8") as f:
-                tn_geojson = json.load(f)
-            chart = (
-                alt.Chart(alt.Data(values=tn_geojson["features"]))
-                .mark_geoshape(stroke="#1f2937", strokeWidth=0.8)
-                .encode(
-                    color=alt.Color("Risk_Level:N", scale=alt.Scale(domain=["Level 3: Critical", "Level 2: Alert", "Level 1: Watch", "Level 0: Normal"], range=["#dc2626", "#f97316", "#eab308", "#22c55e"]), title="NPCCHH Risk Tier"),
-                    tooltip=[
-                        alt.Tooltip("properties.district:N", title="District"),
-                        alt.Tooltip("LGD_Code:Q", title="LGD Code"),
-                        alt.Tooltip("IMD_Zone:N", title="IMD Zone"),
-                        alt.Tooltip("Peak_Temp_C:Q", title="Peak Temp (°C)"),
-                        alt.Tooltip("Wet_Bulb_C:Q", title="Wet-Bulb (°C)"),
-                        alt.Tooltip("PM2_5:Q", title="PM2.5 (µg/m³)"),
-                        alt.Tooltip("Total_Signals:Q", title="OSINT Signals"),
-                    ],
-                )
-                .transform_lookup(lookup="properties.district", from_=alt.LookupData(display_risk_df, key="Admin_Unit", fields=["LGD_Code", "IMD_Zone", "Risk_Level", "Peak_Temp_C", "Wet_Bulb_C", "PM2_5", "Total_Signals"]))
-                .project(type="identity", reflectY=True)
-                .properties(height=520)
-            )
-            st.altair_chart(chart, use_container_width=True)
+        st.subheader(f"Spatial Risk & Air Quality View: {scope_label}")
+        map_layer = st.radio(
+            "Select Spatial Layer:",
+            [
+                "🌡️ NPCCHH Thermal & Compound Risk",
+                "🌫️ PM₂.₅ Concentration (µg/m³)",
+                "💨 PM₁₀ & Ground-Level Ozone (O₃)",
+            ],
+            horizontal=True,
+        )
 
+        if map_layer == "🌫️ PM₂.₅ Concentration (µg/m³)":
+            size_col, size_title = "PM2_5:Q", "PM2.5 (µg/m³)"
+            color_enc = alt.Color("PM2_5:Q", scale=alt.Scale(scheme="yelloworangered"), title="PM2.5 (µg/m³)")
+        elif map_layer == "💨 PM₁₀ & Ground-Level Ozone (O₃)":
+            size_col, size_title = "Ozone_ugm3:Q", "Ozone (µg/m³)"
+            color_enc = alt.Color("PM10:Q", scale=alt.Scale(scheme="purples"), title="PM10 (µg/m³)")
+        else:
+            size_col, size_title = "Peak_Temp_C:Q", "Peak Temp (°C)"
+            color_enc = alt.Color(
+                "Risk_Level:N",
+                scale=alt.Scale(
+                    domain=["Level 3: Critical", "Level 2: Alert", "Level 1: Watch", "Level 0: Normal"],
+                    range=["#dc2626", "#f97316", "#eab308", "#22c55e"],
+                ),
+                title="NPCCHH Risk Tier",
+            )
+
+        map_df = display_risk_df.copy()
+        base_points = (
+            alt.Chart(map_df)
+            .mark_circle(stroke="#ffffff", strokeWidth=1.4, opacity=0.92)
+            .encode(
+                longitude=alt.Longitude("lon:Q", scale=alt.Scale(zero=False)),
+                latitude=alt.Latitude("lat:Q", scale=alt.Scale(zero=False)),
+                size=alt.Size(size_col, scale=alt.Scale(range=[180, 620]), title=size_title),
+                color=color_enc,
+                tooltip=[
+                    alt.Tooltip("LGD_Code:Q", title="LGD Code"),
+                    alt.Tooltip("District:N", title="District"),
+                    alt.Tooltip("Taluk:N", title="Taluk / Block"),
+                    alt.Tooltip("IMD_Zone:N", title="IMD Zone"),
+                    alt.Tooltip("Risk_Level:N", title="Risk Tier"),
+                    alt.Tooltip("Peak_Temp_C:Q", title="Peak Temp (°C)"),
+                    alt.Tooltip("Wet_Bulb_C:Q", title="Wet-Bulb (°C)"),
+                    alt.Tooltip("PM2_5:Q", title="PM2.5 (µg/m³)"),
+                    alt.Tooltip("PM10:Q", title="PM10 (µg/m³)"),
+                    alt.Tooltip("Ozone_ugm3:Q", title="Ozone (µg/m³)"),
+                    alt.Tooltip("Total_Signals:Q", title="OSINT Signals"),
+                ],
+            )
+        )
+
+        text_labels = (
+            alt.Chart(map_df)
+            .mark_text(dy=-15, fontSize=10, fontWeight="bold", color="#f8fafc")
+            .encode(
+                longitude=alt.Longitude("lon:Q", scale=alt.Scale(zero=False)),
+                latitude=alt.Latitude("lat:Q", scale=alt.Scale(zero=False)),
+                text="Admin_Unit:N",
+            )
+        )
+
+        final_map = (
+            (base_points + text_labels)
+            .properties(height=520)
+            .configure_view(strokeWidth=0)
+            .interactive()
+        )
+        st.altair_chart(final_map, use_container_width=True)
 
     with c_tbl:
         st.subheader("TN LGD Environmental & Risk Matrix")
-        cols = ["LGD_Code", "District", "Taluk", "IMD_Zone", "Risk_Level", "Peak_Temp_C", "Wet_Bulb_C", "PM2_5", "Total_Signals"]
+        cols = ["LGD_Code", "District", "Taluk", "IMD_Zone", "Risk_Level", "Peak_Temp_C", "Wet_Bulb_C", "PM2_5", "PM10", "Ozone_ugm3", "Total_Signals"]
         st.dataframe(display_risk_df[cols].sort_values(["Risk_Level", "Peak_Temp_C"], ascending=[False, False]), use_container_width=True, height=520, hide_index=True)
 
 with tab_epi:
@@ -908,6 +955,29 @@ with tab_epi:
                 .round(2)
             )
             st.dataframe(zone_tbl, use_container_width=True, hide_index=True)
+            st.markdown("**Compound Heat–Air Pollution Synergy Plot (Wet-Bulb Temp vs. PM₂.₅ & Ozone)**")
+            compound_scatter = (
+                alt.Chart(epi_df)
+                .mark_circle(stroke="#ffffff", strokeWidth=1.0, opacity=0.9)
+                .encode(
+                    x=alt.X("Wet_Bulb_C:Q", scale=alt.Scale(zero=False), title="Concurrent Wet-Bulb Temperature (°C)"),
+                    y=alt.Y("PM2_5:Q", scale=alt.Scale(zero=False), title="PM₂.₅ Concentration (µg/m³)"),
+                    size=alt.Size("Ozone_ugm3:Q", scale=alt.Scale(range=[100, 480]), title="Ground-Level O₃ (µg/m³)"),
+                    color=alt.Color(
+                        "Risk_Level:N",
+                        scale=alt.Scale(
+                            domain=["Level 3: Critical", "Level 2: Alert", "Level 1: Watch", "Level 0: Normal"],
+                            range=["#dc2626", "#f97316", "#eab308", "#22c55e"],
+                        ),
+                        title="NPCCHH Risk Tier",
+                    ),
+                tooltip=["Admin_Unit", "IMD_Zone", "Peak_Temp_C", "Wet_Bulb_C", "PM2_5", "PM10", "Ozone_ugm3", "Excess_RR"],
+            )
+            .properties(height=340)
+            .interactive()
+        )
+        st.altair_chart(compound_scatter, use_container_width=True)
+
 
     else:
         st.markdown("### 📢 Public, School & Outdoor Worker Risk Advisory (தமிழ் & English)")
