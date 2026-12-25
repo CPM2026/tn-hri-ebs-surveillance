@@ -272,7 +272,7 @@ if selected_district == "All 38 Districts (Tamil Nadu)":
             "PM2_5": round(pm25, 1), "PM10": round(pm10, 1), "Ozone_ugm3": round(ozone, 1),
             "IMD_Heatwave": imd_hw, "Compound_Heat_AQ": compound_hz,
         })
-        return pd.DataFrame(rows)
+return pd.DataFrame(rows)
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def fetch_tn_osint(selected_district: str, start_d: date, end_d: date) -> pd.DataFrame:
