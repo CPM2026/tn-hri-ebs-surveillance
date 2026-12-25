@@ -522,6 +522,16 @@ def fetch_tn_weather_air(selected_district: str, start_d: date, end_d: date) -> 
         })
     return pd.DataFrame(rows)
 
+def detect_vulnerable_group(text: str) -> str:
+    low = text.lower()
+    if any(k in low for k in ["school", "student", "child", "children", "பள்ளி", "மாணவர்", "குழந்தை"]):
+        return "Children / Schools"
+    if any(k in low for k in ["worker", "labour", "labor", "farmer", "mgnrega", "construction", "salt pan", "தொழிலாளி", "விவசாயி", "கட்டிட", "உப்பள"]):
+        return "Outdoor Workers / Farmers"
+    if any(k in low for k in ["elderly", "senior", "old age", "pregnant", "முதியவர்", "கர்ப்பிணி"]):
+        return "Elderly / Pregnant Women"
+    return "General Population"
+
 @st.cache_data(ttl=1800, show_spinner=False)
 def fetch_tn_osint(selected_district: str, start_d: date, end_d: date) -> pd.DataFrame:
     audit_map = load_audit_records()
@@ -537,10 +547,17 @@ def fetch_tn_osint(selected_district: str, start_d: date, end_d: date) -> pd.Dat
                 saved = audit_map.get(sig_hash, {})
                 seen_titles.add(item["Headline"])
                 records.append({
-                    "Signal_Hash": sig_hash, "Event_Date": item["Event_Date"],
-                    "District": item["District"], "Taluk": item["Taluk"],
-                    "Admin_Unit": unit_label, "Headline": item["Headline"], "Source": item["Source"],
-                    "Signal_Tier": item["Signal_Tier"], "AI_Confidence": item["AI_Confidence"],
+                    "Signal_Hash": sig_hash,
+                    "Event_Date": item["Event_Date"],
+                    "Timestamp_IST": f"{ev_d.strftime('%a, %d %b %Y')} 12:30 IST",
+                    "District": item["District"],
+                    "Taluk": item["Taluk"],
+                    "Admin_Unit": unit_label,
+                    "Vulnerable_Group": detect_vulnerable_group(item["Headline"]),
+                    "Headline": item["Headline"],
+                    "Source": item["Source"],
+                    "Signal_Tier": item["Signal_Tier"],
+                    "AI_Confidence": item["AI_Confidence"],
                     "Verification_Status": saved.get("Verification_Status", "Verified HRI"),
                     "NPCCHH_Class": saved.get("NPCCHH_Class", "Suspected Heat-Related Death" if item["Signal_Tier"] == "Mortality" else "Severe HRI (Heatstroke/Heat Exhaustion)"),
                     "DSO_Remarks": saved.get("DSO_Remarks", "Cross-validated TN archive signal"),
@@ -553,15 +570,20 @@ def fetch_tn_osint(selected_district: str, start_d: date, end_d: date) -> pd.Dat
     before_s = (end_d + timedelta(days=1)).strftime("%Y-%m-%d")
     rss_base = base64.b64decode("aHR0cHM6Ly9uZXdzLmdvb2dsZS5jb20vcnNzL3NlYXJjaA==").decode()
 
-    queries = [
-        f"{geo_q} heatstroke OR sunstroke OR heatwave after:{after_s} before:{before_s}",
-        f"{geo_q} heat exhaustion OR dehydration OR scorching heat after:{after_s} before:{before_s}",
-        f"தமிழ்நாடு வெயில் OR வெப்ப அலை OR வெப்பத் தாக்கம் after:{after_s} before:{before_s}",
+    # 5 Full Bilingual Queries (English Edition + Native Tamil Edition)
+    feed_specs = [
+        (f"{geo_q} heatstroke OR sunstroke OR heatwave after:{after_s} before:{before_s}", "en-IN", "IN:en"),
+        (f"{geo_q} heat exhaustion OR dehydration OR scorching heat OR heat alert after:{after_s} before:{before_s}", "en-IN", "IN:en"),
+        (f"{geo_q} school OR workers OR corporation heatwave after:{after_s} before:{before_s}", "en-IN", "IN:en"),
+        (f"தமிழ்நாடு வெயில் OR வெப்ப அலை OR வெப்பத் தாக்கம் after:{after_s} before:{before_s}", "ta", "IN:ta"),
+        (f"சென்னை OR தமிழ்நாடு வெயில் எச்சரிக்கை OR மயக்கம் after:{after_s} before:{before_s}", "ta", "IN:ta"),
     ]
-    for q in queries:
+
+    for q, hl_code, ceid_code in feed_specs:
         try:
-            feed = feedparser.parse(f"{rss_base}?q={urllib.parse.quote(q)}&hl=en-IN&gl=IN&ceid=IN:en")
-            for entry in feed.entries[:35]:
+            url = f"{rss_base}?q={urllib.parse.quote(q)}&hl={hl_code}&gl=IN&ceid={ceid_code}"
+            feed = feedparser.parse(url)
+            for entry in feed.entries[:40]:
                 raw_t = entry.get("title", "")
                 clean_t = raw_t.rsplit(" - ", 1)[0].strip()
                 pub_name = raw_t.rsplit(" - ", 1)[1].strip() if " - " in raw_t else "Media"
@@ -571,7 +593,8 @@ def fetch_tn_osint(selected_district: str, start_d: date, end_d: date) -> pd.Dat
                 if any(n in low for n in NOISE_KW) or not any(k in low for k in TN_HEAT_KW):
                     continue
                 pub_p = entry.get("published_parsed")
-                ev_dt = datetime(*pub_p[:6], tzinfo=timezone.utc).astimezone(IST).date() if pub_p else start_d
+                ev_dt_full = datetime(*pub_p[:6], tzinfo=timezone.utc).astimezone(IST) if pub_p else datetime.now(IST)
+                ev_dt = ev_dt_full.date()
                 if not (start_d <= ev_dt <= end_d):
                     continue
                 seen_titles.add(clean_t)
@@ -594,10 +617,17 @@ def fetch_tn_osint(selected_district: str, start_d: date, end_d: date) -> pd.Dat
                 sig_hash = f"{ev_dt.strftime('%Y%m%d')}_{unit_lbl}_{abs(hash(clean_t)) % 100000}"
                 saved = audit_map.get(sig_hash, {})
                 records.append({
-                    "Signal_Hash": sig_hash, "Event_Date": ev_dt.strftime("%Y-%m-%d"),
-                    "District": dist_lbl, "Taluk": taluk_lbl, "Admin_Unit": unit_lbl,
-                    "Headline": clean_t, "Source": pub_name,
-                    "Signal_Tier": tier, "AI_Confidence": 0.92 if tier == "Mortality" else 0.82,
+                    "Signal_Hash": sig_hash,
+                    "Event_Date": ev_dt.strftime("%Y-%m-%d"),
+                    "Timestamp_IST": ev_dt_full.strftime("%a, %d %b %Y %H:%M IST"),
+                    "District": dist_lbl,
+                    "Taluk": taluk_lbl,
+                    "Admin_Unit": unit_lbl,
+                    "Vulnerable_Group": detect_vulnerable_group(clean_t),
+                    "Headline": clean_t,
+                    "Source": pub_name,
+                    "Signal_Tier": tier,
+                    "AI_Confidence": 0.92 if tier == "Mortality" else 0.82,
                     "Verification_Status": saved.get("Verification_Status", "Pending Verification"),
                     "NPCCHH_Class": saved.get("NPCCHH_Class", "Suspected Heat-Related Death" if tier == "Mortality" else "Severe HRI (Heatstroke/Heat Exhaustion)"),
                     "DSO_Remarks": saved.get("DSO_Remarks", ""),
@@ -607,10 +637,16 @@ def fetch_tn_osint(selected_district: str, start_d: date, end_d: date) -> pd.Dat
         except Exception:
             continue
 
-    cols = ["Signal_Hash", "Event_Date", "District", "Taluk", "Admin_Unit", "Headline", "Source", "Signal_Tier", "AI_Confidence", "Verification_Status", "NPCCHH_Class", "DSO_Remarks", "Verified_By", "Source_URL"]
+    cols = [
+        "Signal_Hash", "Event_Date", "Timestamp_IST", "District", "Taluk",
+        "Admin_Unit", "Vulnerable_Group", "Headline", "Source", "Signal_Tier",
+        "AI_Confidence", "Verification_Status", "NPCCHH_Class", "DSO_Remarks",
+        "Verified_By", "Source_URL"
+    ]
     if not records:
         return pd.DataFrame(columns=cols)
     return pd.DataFrame(records, columns=cols).sort_values("Event_Date", ascending=False).reset_index(drop=True)
+
 
 def evaluate_risk(weather_df: pd.DataFrame, signals_df: pd.DataFrame) -> pd.DataFrame:
     base = weather_df.copy()
@@ -896,6 +932,47 @@ with tab_epi:
                 "• **தமிழ்:** வழக்கமான பணிகளைத் தொடரலாம்; போதிய அளவு தண்ணீர் பருகவும்.\n"
                 "• **English:** Standard outdoor activities safe; maintain regular hydration during afternoon hours."
             )
+
+with tab_triage:
+    st.subheader("📋 TN NPCCHH Bilingual RSS Feed Triage & Persistent SQLite Audit Log")
+    is_readonly = active_role == "ICMR-NIE Reviewer (Read-Only)"
+    if is_readonly:
+        st.info("🔒 Read-Only Reviewer View active.")
+
+    triage_df = display_signals_df.copy()
+    if not triage_df.empty:
+        avail_days = [f"All Matching Days ({len(triage_df)} articles)"] + sorted(triage_df["Event_Date"].unique().tolist(), reverse=True)
+        chosen_day = st.selectbox("Filter Further by Date", avail_days, index=0)
+        if not chosen_day.startswith("All Matching Days"):
+            triage_df = triage_df[triage_df["Event_Date"] == chosen_day]
+
+    if triage_df.empty:
+        st.info("No Tamil/English HRI media signals captured for the selected window.")
+    else:
+        npcchh_options = [
+            "Mild HRI (Cramps/Syncope/Rash)",
+            "Severe HRI (Heatstroke/Heat Exhaustion)",
+            "Suspected Heat-Related Death",
+            "Confirmed Heat-Related Death (Autopsy/VA)",
+            "Under Investigation",
+        ]
+        edited = st.data_editor(
+            triage_df,
+            column_config={
+                "Verification_Status": st.column_config.SelectboxColumn("Verification Status", options=["Pending Verification", "Verified HRI", "Ruled Out / Duplicate"], required=True),
+                "NPCCHH_Class": st.column_config.SelectboxColumn("NPCCHH Case Definition", options=npcchh_options, required=True),
+                "Source_URL": st.column_config.LinkColumn("Article", display_text="Open"),
+            },
+            disabled=["Signal_Hash", "Event_Date", "Timestamp_IST", "District", "Taluk", "Admin_Unit", "Vulnerable_Group", "Headline", "Source", "Signal_Tier", "AI_Confidence", "Verified_By", "Source_URL"] if not is_readonly else list(triage_df.columns),
+            use_container_width=True,
+            hide_index=True,
+        )
+        if not is_readonly and st.button("💾 Commit Audit-Logged Updates to SQLite"):
+            for _, row in edited.iterrows():
+                save_audit_record(row["Signal_Hash"], row["District"], row["Taluk"], row["Headline"], row["Verification_Status"], row["NPCCHH_Class"], row["DSO_Remarks"], active_role)
+            st.cache_data.clear()
+            st.success("✅ Verification updates permanently committed to `tn_hri_surveillance.db`.")
+            st.rerun()
 
 with tab_ihip:
     st.subheader("TN IHIP-IDSP Cross-Validation (EBS vs. Official Hospital P/L-Form Reporting)")
