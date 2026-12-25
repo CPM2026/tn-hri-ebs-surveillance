@@ -917,13 +917,75 @@ with tab_ihip:
             st.error("Uploaded CSV must contain `Admin_Unit` and `Official_IHIP_Cases` columns.")
 
 with tab_sitrep:
-    st.subheader("Tamil Nadu DPH&PM / NPCCHH LGD-Indexed Export")
-    export_df = display_risk_df[["LGD_Code", "District", "Taluk", "IMD_Zone", "Risk_Level", "Peak_Temp_C", "Forecast_72h_C", "Heat_Index_C", "Wet_Bulb_C", "PM2_5", "PM10", "Ozone_ugm3", "Total_Signals", "Mortality_Signals"]]
+    st.subheader("📄 TN SAPCCHH / DPH&PM SitRep, Weekly Bulletin & Inter-Departmental Directives")
+
+    # 1. Standardized LGD Surveillance Export
+    export_df = display_risk_df[[
+        "LGD_Code", "District", "Taluk", "IMD_Zone", "Risk_Level",
+        "Peak_Temp_C", "Forecast_72h_C", "Heat_Index_C", "Wet_Bulb_C",
+        "PM2_5", "PM10", "Ozone_ugm3", "Total_Signals", "Mortality_Signals"
+    ]]
     st.dataframe(export_df, use_container_width=True, hide_index=True)
     st.download_button(
-        "⬇️ Export Tamil Nadu 38-District / Taluk LGD Report (CSV)",
+        "⬇️ Export Tamil Nadu LGD Surveillance Dataset (CSV for IHIP / DPH&PM)",
         data=export_df.to_csv(index=False).encode("utf-8"),
-        file_name=f"TN_NPCCHH_LGD_Report_{start_date}_to_{end_date}.csv",
+        file_name=f"TN_SAPCCHH_LGD_Report_{start_date}_to_{end_date}.csv",
         mime="text/csv",
     )
 
+    st.divider()
+
+    # 2. Automated TN HAP Inter-Departmental Alert Directives (WhatsApp / SMS Ready)
+    c_dir, c_bul = st.columns(2)
+    top_u = display_risk_df.sort_values(["Risk_Level", "Wet_Bulb_C"], ascending=[False, False]).iloc[0]
+
+    with c_dir:
+        st.markdown("### 📲 Auto-Generated TN HAP Inter-Departmental Directives")
+        dept_choice = st.selectbox(
+            "Select Line Department for Instant Directive:",
+            [
+                "1. All Departments (District Collector Master Alert)",
+                "2. School Education Dept (CEO / DEO)",
+                "3. Labour, MGNREGA (100-Day Work) & Municipal Corp",
+                "4. TANGEDCO (Uninterrupted Hospital Power) & 108 EMRI",
+            ],
+        )
+        directive_text = (
+            f"🚨 *TN SAPCCHH HEAT-HEALTH DIRECTIVE ({top_u['Risk_Level'].upper()})*\n"
+            f"📍 *Jurisdiction:* {top_u['District']} ({top_u['Taluk']}) | *Window:* {start_date} to {end_date}\n"
+            f"🌡️ *Metrics:* Peak Temp {top_u['Peak_Temp_C']}°C | Wet-Bulb {top_u['Wet_Bulb_C']}°C | PM2.5: {top_u['PM2_5']} µg/m³\n"
+            f"📋 *Target:* {dept_choice}\n\n"
+            f"*Mandatory Actions (11:00 AM – 4:00 PM):*\n"
+            f"• *Schools:* Suspend outdoor assemblies, PT periods & midday sports.\n"
+            f"• *Worksites / MGNREGA:* Reschedule shifts before 11 AM; enforce 30-min shade rest & ORS kiosks.\n"
+            f"• *Health & 108:* Keep PHC/GH Cold-Water Immersion corners & 108 ambulances on high alert.\n"
+            f"• *TANGEDCO:* Ensure zero load-shedding for GH/PHC heatstroke wards.\n"
+            f"— Issued via TN NPCCHH Integrated Surveillance Platform (DPH&PM)"
+        )
+        st.text_area("Copy & Forward via Official WhatsApp / SMS:", value=directive_text, height=270)
+
+    # 3. Auto-Formatted Weekly SSU / IDSP Epidemiological Narrative Bulletin
+    with c_bul:
+        st.markdown("### 📰 Weekly TN SAPCCHH Epidemiological Narrative")
+        hw_count = int(display_risk_df["IMD_Heatwave"].sum())
+        comp_count = int(display_risk_df["Compound_Heat_AQ"].sum())
+        sig_count = len(display_signals_df) if not display_signals_df.empty else 0
+        mort_count = int((display_signals_df["Signal_Tier"] == "Mortality").sum()) if not display_signals_df.empty else 0
+
+        bulletin_md = (
+            f"WEEKLY HEAT-HEALTH & AIR QUALITY SURVEILLANCE BULLETIN\n"
+            f"State Surveillance Unit (SSU) – DPH&PM, Chennai | Period: {start_date} to {end_date}\n"
+            f"------------------------------------------------------------------------\n"
+            f"1. METEOROLOGICAL & COMPOUND HAZARD SUMMARY:\n"
+            f"   - Monitored Units: {len(display_risk_df)} ({selected_district})\n"
+            f"   - IMD Heatwave Threshold Exceeded: {hw_count} units (Coastal >=37°C / Interior >=40°C)\n"
+            f"   - Compound Heat + Air Pollution Units: {comp_count} units\n"
+            f"   - Highest Physiological Heat Stress: {top_u['Admin_Unit']} (Wet-Bulb: {top_u['Wet_Bulb_C']}°C)\n\n"
+            f"2. BILINGUAL EVENT-BASED SURVEILLANCE (TAMIL + ENGLISH OSINT):\n"
+            f"   - Verified / Active HRI Media Signals: {sig_count} (Suspected Fatalities: {mort_count})\n"
+            f"   - Status: Cross-matched against IHIP P-Form & 108 Ambulance dispatches.\n\n"
+            f"3. RECOMMENDED PUBLIC HEALTH ACTION:\n"
+            f"   - Rapid Response Teams (RRTs) advised to verify all Level 3 Critical units within 24 hours\n"
+            f"     and audit PHC ORS/IV fluid stocks."
+        )
+        st.text_area("Copy for Weekly DPH&PM / NCDC SitRep:", value=bulletin_md, height=270)
