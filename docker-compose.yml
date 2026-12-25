@@ -1,0 +1,14 @@
+version: "3.8"
+
+services:
+  ncdc-npcchh-hri-ebs:
+    build: .
+    container_name: ncdc_npcchh_hri_surveillance
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/app/data
+      - ./hri_surveillance.db:/app/hri_surveillance.db
+    environment:
+      - TZ=Asia/Kolkata
+    restart: unless-stopped
