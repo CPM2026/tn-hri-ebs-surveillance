@@ -272,7 +272,7 @@ if selected_district == "All 38 Districts (Tamil Nadu)":
             "PM2_5": round(pm25, 1), "PM10": round(pm10, 1), "Ozone_ugm3": round(ozone, 1),
             "IMD_Heatwave": imd_hw, "Compound_Heat_AQ": compound_hz,
         })
-        return pd.DataFrame(rows)
+    return pd.DataFrame(rows)
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
@@ -517,6 +517,18 @@ with tab_map:
         if selected_district == "All 38 Districts (Tamil Nadu)" and os.path.exists(tn_geo_path):
             with open(tn_geo_path, "r", encoding="utf-8") as f:
                 tn_geojson = json.load(f)
+                            def fix_ring_winding(ring):
+                area = 0.0
+                for i in range(len(ring) - 1):
+                    area += (ring[i + 1][0] - ring[i][0]) * (ring[i + 1][1] + ring[i][1])
+                return list(reversed(ring)) if area > 0 else ring
+
+            for feat in tn_geojson.get("features", []):
+                geom = feat.get("geometry", {})
+                if geom.get("type") == "Polygon":
+                    geom["coordinates"] = [fix_ring_winding(r) for r in geom["coordinates"]]
+                elif geom.get("type") == "MultiPolygon":
+                    geom["coordinates"] = [[fix_ring_winding(r) for r in poly] for poly in geom["coordinates"]]
             chart = (
                 alt.Chart(alt.Data(values=tn_geojson["features"]))
                 .mark_geoshape(stroke="#374151", strokeWidth=0.8)
