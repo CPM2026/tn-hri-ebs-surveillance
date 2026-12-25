@@ -452,7 +452,7 @@ def fetch_tn_weather_air(selected_district: str, start_d: date, end_d: date) -> 
             s_str = e_str
         w_base = base64.b64decode("aHR0cHM6Ly9hcmNoaXZlLWFwaS5vcGVuLW1ldGVvLmNvbS92MS9hcmNoaXZl").decode()
         aq_base = base64.b64decode("aHR0cHM6Ly9haXItcXVhbGl0eS1hcGkub3Blbi1tZXRlby5jb20vdjEvYWlyLXF1YWxpdHk=").decode()
-        w_params = {"latitude": lats, "longitude": lons, "start_date": s_str, "end_date": e_str, "daily": "temperature_2m_max,relative_humidity_2m_mean", "timezone": "Asia/Kolkata"}
+        w_params = {"latitude": lats, "longitude": lons, "start_date": s_str, "end_date": e_str, "daily": "temperature_2m_max,relative_humidity_2m_min", "timezone": "Asia/Kolkata"}
         aq_params = {"latitude": lats, "longitude": lons, "start_date": s_str, "end_date": e_str, "hourly": "pm2_5,pm10,ozone", "timezone": "Asia/Kolkata"}
 
     w_payload = list()
@@ -487,11 +487,14 @@ def fetch_tn_weather_air(selected_district: str, start_d: date, end_d: date) -> 
             pm10 = float(curr_aq.get("pm10", 45.0))
             ozone = float(curr_aq.get("ozone", 60.0))
         else:
-            temps = [t for t in daily_w.get("temperature_2m_max", list()) if t is not None]
-            rhs = [h for h in daily_w.get("relative_humidity_2m_mean", list()) if h is not None]
-            peak_temp = float(max(temps)) if temps else 39.5
+            temps = daily_w.get("temperature_2m_max", list())
+            rhs = daily_w.get("relative_humidity_2m_min", list())
+            valid_pairs = [(float(t), float(h)) for t, h in zip(temps, rhs) if t is not None and h is not None]
+            if valid_pairs:
+                peak_temp, rh = max(valid_pairs, key=lambda pair: pair[0])
+            else:
+                peak_temp, rh = 39.5, 42.0
             forecast_72h = peak_temp
-            rh = float(sum(rhs) / len(rhs)) if rhs else 54.0
 
             hourly_aq = aq_item.get("hourly", {})
             p25_list = [x for x in hourly_aq.get("pm2_5", list()) if x is not None]
